@@ -13,9 +13,10 @@ who need reproducible extracts, rather than a local copy of the entire corpus.
   UTF-8 output and optional Parquet conversion.
 - Distinguish observed zero matches from incomplete or unprocessed days.
 
-This is an independent, proposed open-source package, not affiliated with or
-endorsed by the GDELT Project. The current source is a release candidate; no
-CRAN or public repository publication is claimed.
+This independent MIT-licensed research package is not affiliated with or
+endorsed by the GDELT Project. Version 0.1.3 is a tested release candidate;
+it is not yet available from CRAN. The source repository is
+[github.com/mariobajrami/gdeltResearch](https://github.com/mariobajrami/gdeltResearch).
 
 ## Install from a local source release
 
@@ -27,6 +28,11 @@ install.packages(file.choose(), repos = NULL, type = "source")
 library(gdeltResearch)
 packageVersion("gdeltResearch")
 ```
+
+After the source repository becomes public, it can also be installed using
+`remotes::install_github("mariobajrami/gdeltResearch")` (requires the optional
+remotes package). A CRAN installation command should only be used after CRAN
+accepts and publishes the package.
 
 ## Plan first; fetch only what you need
 
@@ -144,20 +150,29 @@ ZIP containers. Existing Parquet outputs are not overwritten.
   resume vs serial processing. All 79 expected matching record IDs reproduced
   exactly, with no silent missing-to-zero conversion. This is a fixture, not a
   reanalysis of historic GDELT observations.
-- Further cross-platform and optional Arrow checks must be completed before
-  a final public release.
+- GitHub Actions: R CMD check --as-cran on Linux (release and devel),
+  Windows and macOS returned Status: OK. Arrow was installed on the Windows
+  runner and the conditional Parquet round-trip test passed. The checks
+  excluded the reference manual build, vignettes and CRAN incoming remote
+  checks; Arrow was not tested on Linux/macOS.
+- Final live pilot, 27 December 2026: 6 source files, 6,795 records
+  (Events 1,332; Mentions 3,405; GKG 2,058) across both streams; zero
+  malformed rows. Metadata filter results exactly matched separate local
+  filtering of the corresponding extracts. GKG Tesla/Musk matches were
+  3 English and 1 translated, exactly reproduced in the author's Windows
+  session. The two invalid UTF-8 rows were reported and retained. These
+  were snapshot files, not complete daily counts.
 
 ## Data and citation
 
 Original data: [GDELT Project](https://www.gdeltproject.org/data.html).
 Consult the [Event 2.0 codebook](https://data.gdeltproject.org/documentation/GDELT-Event_Codebook-V2.0.pdf)
 and [GKG 2.1 codebook](https://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.1.pdf).
-This package does not bundle archive data and its proposed MIT software licence
+This package does not bundle archive data and its MIT software licence
 does not confer rights to material retrieved from third-party news sources.
 
 To cite the software: `citation("gdeltResearch")`. Cite the GDELT Project
 separately as the original data source.
 
 Project conception, research requirements and empirical testing: Mario
-Bajrami. Software development assisted by OpenAI ChatGPT. Release candidate
-for review by the designated author and maintainer.
+Bajrami. Software development assisted by OpenAI ChatGPT. Validated release candidate; the author is the designated maintainer.

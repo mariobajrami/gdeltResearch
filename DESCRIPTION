@@ -19,3 +19,5 @@ Depends: R (>= 4.1.0)
 Imports: utils, tools, stats
 Suggests: arrow
 NeedsCompilation: no
+URL: https://github.com/mariobajrami/gdeltResearch
+BugReports: https://github.com/mariobajrami/gdeltResearch/issues

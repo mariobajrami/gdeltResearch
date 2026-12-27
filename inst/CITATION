@@ -3,5 +3,6 @@ bibentry(
   title = "gdeltResearch: Reproducible, Memory-Conscious Access to GDELT 2.0",
   author = person("Mario", "Bajrami"),
   year = "2026",
-  note = paste("R package version", meta$Version)
+  note = paste("R package version", meta$Version),
+  url = "https://github.com/mariobajrami/gdeltResearch"
 )
