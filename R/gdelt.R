@@ -135,14 +135,53 @@ gdelt_latest <- function(tables=c("events","mentions","gkg"),streams=c("eng","tr
   ys <- seq.int(as.integer(format(from,"%Y")),as.integer(format(to,"%Y")))
   lapply(ys,function(y)c(as.character(max(from,as.Date(sprintf("%04d-01-01",y)))),as.character(min(to,as.Date(sprintf("%04d-12-31",y))))))
 }
+# Read each manifest only once. Partition validated matching records on disk,
+# then assemble one year's catalog at a time (no full 9-year catalog in RAM).
+.annual_catalogs <- function(from,to,tables,streams,cache_dir,refresh,retries,timeout,years,handler) {
+  bounds <- .bounds(from,to)
+  tmp <- .dir(tempfile("gdelt-index-")); on.exit(unlink(tmp,recursive=TRUE),add=TRUE)
+  chunks <- stats::setNames(vector("list",length(years)),years); k <- 0L
+  for(stream in unique(streams)){
+    path <- .cache_index(stream,cache_dir,refresh,retries,timeout)
+    con <- file(path,"rt",encoding="UTF-8")
+    tryCatch(repeat{
+      lines <- readLines(con,n=20000L,warn=FALSE)
+      if(!length(lines))break
+      z <- .parse_index(lines,stream)
+      z <- z[z$day>=bounds[1L]&z$day<=bounds[2L]&z$table%in%tables&substr(z$day,1L,4L)%in%years,,drop=FALSE]
+      if(nrow(z))for(yr in unique(substr(z$day,1L,4L))){
+        k <- k+1L; f <- file.path(tmp,paste0(k,".rds"))
+        saveRDS(z[substr(z$day,1L,4L)==yr,,drop=FALSE],f,compress=FALSE)
+        chunks[[yr]] <- c(chunks[[yr]],f)
+      }
+    },finally=close(con))
+  }
+  for(yr in years){
+    fs <- chunks[[yr]]
+    x <- if(length(fs)) .check_catalog(do.call(rbind,lapply(fs,readRDS))) else .empty_catalog()
+    handler(yr,x)
+    if(length(fs))unlink(fs)
+  }
+  invisible(NULL)
+}
 gdelt_plan <- function(from,to,tables=c("events","mentions","gkg"),streams=c("eng","translation"),cache_dir=file.path(tempdir(),"gdeltResearch"),refresh=FALSE) {
-  rr <- .year_ranges(from,to); summaries <- lapply(seq_along(rr),function(i){
-    x <- gdelt_catalog(rr[[i]][1],rr[[i]][2],tables,streams,cache_dir,refresh=refresh && i==1L)
-    if(!nrow(x)) return(NULL)
-    stats::aggregate(list(files=rep(1,nrow(x)),bytes=x$bytes),list(stream=x$stream,table=x$table),sum)
-  }); z<-do.call(rbind,summaries)
-  if(is.null(z)) return(data.frame(stream=character(),table=character(),files=integer(),bytes=double(),GB=double()))
+  tables<-match.arg(tables,names(.tables),several.ok=TRUE);streams<-match.arg(streams,names(.index),several.ok=TRUE)
+  rr<-.year_ranges(from,to); years<-vapply(rr,function(x)substr(x[1L],1L,4L),character(1))
+  summaries<-list()
+  .annual_catalogs(from,to,tables,streams,cache_dir,refresh,3L,300,years,function(yr,x){
+    if(nrow(x))summaries[[yr]]<<-stats::aggregate(list(files=rep(1,nrow(x)),bytes=x$bytes),list(stream=x$stream,table=x$table),sum)
+  })
+  z<-do.call(rbind,summaries)
+  if(is.null(z))return(data.frame(stream=character(),table=character(),files=integer(),bytes=double(),GB=double()))
   z<-stats::aggregate(z[c("files","bytes")],z[c("stream","table")],sum);z$GB<-z$bytes/1e9;z
+}
+gdelt_estimate <- function(from,to,benchmark_bytes,benchmark_seconds,tables="gkg",streams="eng",cache_dir=file.path(tempdir(),"gdeltResearch"),refresh=FALSE){
+  for(v in list(benchmark_bytes,benchmark_seconds))if(!is.numeric(v)||length(v)!=1L||!is.finite(v)||v<=0)stop("Benchmark bytes and seconds must be positive finite numbers.",call.=FALSE)
+  p<-gdelt_plan(from,to,tables,streams,cache_dir,refresh)
+  p$estimated_seconds<-p$bytes*benchmark_seconds/benchmark_bytes
+  p$estimated_hours<-p$estimated_seconds/3600
+  p$estimated_days<-p$estimated_seconds/86400
+  p
 }
 
 .default_fields <- function(table) switch(table,gkg=c("Persons","V2Persons","Organizations","V2Organizations","AllNames","Themes","V2Themes","Locations","V2Locations"),events=c("Actor1Name","Actor2Name","Actor1CountryCode","Actor2CountryCode","ActionGeo_FullName","EventCode"),mentions="MentionIdentifier")
@@ -159,6 +198,12 @@ gdelt_plan <- function(from,to,tables=c("events","mentions","gkg"),streams=c("en
   if(length(q$terms)) {
     values<-lapply(q$fields,function(f) m[,f])
     patterns<-if(q$regex) q$terms else paste0("(*UTF)(*UCP)\\Q",gsub("\\E","\\E\\\\E\\Q",enc2utf8(q$terms),fixed=TRUE),"\\E")
+    # Literal OR can be evaluated by one alternation per field. Keep arbitrary
+    # regex and all-term matching unchanged (regex backreferences may differ).
+    if(!q$regex && q$mode=="any" && length(patterns)>1L){
+      bodies<-substring(patterns,nchar("(*UTF)(*UCP)")+1L)
+      patterns<-paste0("(*UTF)(*UCP)(?:",paste(bodies,collapse="|"),")")
+    }
     hit <- lapply(patterns,function(term){
       found<-rep(FALSE,nrow(m));for(a in values) {
         h<-grepl(term,a,ignore.case=TRUE,perl=TRUE)
@@ -175,37 +220,151 @@ gdelt_plan <- function(from,to,tables=c("events","mentions","gkg"),streams=c("en
   quoted<-lapply(d,function(v) paste0('"',gsub('"','""',enc2utf8(v),fixed=TRUE,useBytes=TRUE),'"'))
   writeLines(do.call(paste,c(quoted,list(sep=","))),out,useBytes=TRUE)
 }
-.scan_zip <- function(path,row,q,out,chunk_rows=2000L,strict=TRUE) {
-  schema<-gdelt_schema(q$table);n<-0;matched<-0;bad<-0;encoding_bad<-0
+# Some unz/readLines combinations interpret a literal 0xff byte as EOF.
+# Read source members as bounded raw blocks instead; split only on LF and
+# normalize CRLF, so invalid UTF-8 remains visible to the row-level audit.
+.raw_line_reader <- function(con,block_bytes=4L*1024L*1024L){
+  carry<-raw();queue<-character();done<-FALSE
+  convert<-function(bytes,terminated){
+    if(any(bytes==as.raw(0L)))stop("NUL byte in source TSV; cannot safely represent it as an R string.",call.=FALSE)
+    txt<-rawToChar(bytes)
+    if(terminated){
+      z<-strsplit(txt,"\n",fixed=TRUE,useBytes=TRUE)[[1L]]
+      if(!length(z)&&length(bytes))z<-""
+    }else z<-txt
+    z<-sub("\r$","",z,perl=TRUE,useBytes=TRUE)
+    Encoding(z)<-"UTF-8";z
+  }
+  function(n){
+    repeat{
+      if(length(queue)){
+        take<-min(length(queue),n);out<-queue[seq_len(take)]
+        queue<<-if(take<length(queue))queue[seq.int(take+1L,length(queue))] else character()
+        return(out)
+      }
+      if(done)return(character())
+      b<-readBin(con,"raw",n=block_bytes)
+      if(!length(b)){
+        done<<-TRUE
+        if(length(carry)){queue<<-convert(carry,FALSE);carry<<-raw()}
+        next
+      }
+      bytes<-c(carry,b)
+      lf<-which(bytes==as.raw(10L))
+      if(!length(lf)){
+        if(length(bytes)>64*1024^2)stop("Source has an unterminated physical line exceeding the 64 MiB limit.",call.=FALSE)
+        carry<<-bytes;next
+      }
+      end<-lf[length(lf)]
+      carry<<-if(end<length(bytes))bytes[seq.int(end+1L,length(bytes))] else raw()
+      queue<<-convert(bytes[seq_len(end)],TRUE)
+    }
+  }
+}
+# A source GKG Extras PAGE_* element can contain physical line breaks.
+# Accept only tab-free continuations after a structurally valid GKG record
+# whose final field contains an unclosed PAGE_* element and whose last
+# continuation closes that same element, optionally followed by complete
+# PAGE_* elements. Never guess other broken TSV rows.
+.gkg_logical_lines <- function(line,eof,width=27L){
+  carry<-character(); repaired<-0L; extra<-0L
+  if(!length(line))return(list(lines=line,carry=carry,repaired=repaired,extra=extra))
+  tab<-grepl("\t",line,fixed=TRUE,useBytes=TRUE)
+  if(!eof){
+    start<-if(any(tab))max(which(tab)) else 1L
+    pending<-line[seq.int(start,length(line))]
+    # Limit unresolved continuation buffering; unusual wider damage goes
+    # through the ordinary strict/malformed path instead of growing RAM.
+    if(length(pending)<=64L){
+      carry<-pending
+      keep<-seq_len(start-1L);line<-line[keep];tab<-tab[keep]
+    }
+  }
+  if(length(line)&&any(!tab)){
+    runs<-rle(!tab);ends<-cumsum(runs$lengths);starts<-ends-runs$lengths+1L
+    drop<-rep(FALSE,length(line))
+    for(k in which(runs$values)){
+      i<-starts[k];j<-ends[k]
+      if(i<=1L||j-i+1L>63L)next
+      f<-strsplit(line[i-1L],"\t",fixed=TRUE,useBytes=TRUE)[[1L]]
+      if(length(f)!=width||!grepl("^[0-9]{14}-[Tt]?[0-9]+$",f[1L],perl=TRUE,useBytes=TRUE))next
+      mat<-regmatches(f[width],regexec("<(PAGE_[A-Z0-9_]+)>[^<]*$",f[width],perl=TRUE,useBytes=TRUE))[[1L]]
+      if(length(mat)!=2L)next
+      # The matching close tag may be followed by other complete PAGE_*
+      # elements in the same continuation, e.g. publication time and AMP URL.
+      # Require every trailing element to have a matching closing tag.
+      continuation<-line[seq.int(i,j)];Encoding(continuation)<-"bytes"
+      tail<-paste(continuation,collapse="\n")
+      close<-paste0("</",mat[2L],">[[:space:]]*(?:<(PAGE_[A-Z0-9_]+)>[^<]*</\\1>[[:space:]]*)*$")
+      if(!grepl(close,tail,perl=TRUE,useBytes=TRUE))next
+      parts<-line[seq.int(i-1L,j)];Encoding(parts)<-"bytes"
+      line[i-1L]<-paste(parts,collapse="\n")
+      drop[seq.int(i,j)]<-TRUE;repaired<-repaired+1L;extra<-extra+(j-i+1L)
+    }
+    line<-line[!drop]
+  }
+  list(lines=line,carry=carry,repaired=repaired,extra=extra)
+}
+.multiline_ledger <- function(l){
+  for(n in c("multiline_records","multiline_extra_lines","raw_stream_audited"))if(!n%in%names(l))l[[n]]<-rep(NA_real_,nrow(l))
+  l
+}
+.known_sum <- function(x) if(all(is.na(x)))NA_real_ else sum(x,na.rm=TRUE)
+.scan_blocks <- function(path,row,table,handler,chunk_rows=2000L,strict=TRUE) {
+  schema<-gdelt_schema(table);n<-0;bad<-0;encoding_bad<-0;multiline<-0;extra_lines<-0
   z<-utils::unzip(path,list=TRUE);members<-z$Name[!grepl("/$",z$Name)]
   if(!length(members)) stop("Source ZIP has no member.",call.=FALSE)
   for(member in members) {
     # Do not let the system locale transcode source bytes. Mark valid strings
     # as UTF-8; escape only invalid source bytes, not entire lines.
-    con<-unz(path,member,open="rb");tryCatch({repeat {
-      line<-readLines(con,n=chunk_rows,warn=FALSE,encoding="UTF-8")
+    con<-unz(path,member,open="rb");carry<-character()
+    len<-z$Length[match(member,z$Name)];if(!is.finite(len))len<-4L*1024L*1024L
+    read_block<-.raw_line_reader(con,as.integer(max(1,min(4L*1024L*1024L,len))))
+    tryCatch({repeat {
+      block<-read_block(chunk_rows)
+      eof<-!length(block)
+      line<-c(carry,block);carry<-character()
       if(!length(line)) break
+      if(table=="gkg"){
+        logical<-.gkg_logical_lines(line,eof,length(schema))
+        line<-logical$lines;carry<-logical$carry
+        multiline<-multiline+logical$repaired;extra_lines<-extra_lines+logical$extra
+        if(!length(line))next
+      }
       n<-n+length(line)
+      Encoding(line)<-"UTF-8"
       invalid<-!validUTF8(line);encoding_bad<-encoding_bad+sum(invalid)
       if(any(invalid)) line[invalid]<-iconv(line[invalid],from="UTF-8",to="UTF-8",sub="byte")
       if(anyNA(line)) stop("Unable to decode source bytes in ",row$name,call.=FALSE)
-      # Append a sentinel to preserve the final empty field in TSV rows.
-      sp<-strsplit(paste0(line,"\t~"),"\t",fixed=TRUE,useBytes=TRUE)
-      ok<-lengths(sp)==length(schema)+1L;bad<-bad+sum(!ok)
+      # strsplit drops a final empty field; restore it without copying every
+      # full TSV line to append a sentinel. Preserve exact width auditing.
+      trailing<-endsWith(line,"\t")
+      sp<-strsplit(line,"\t",fixed=TRUE,useBytes=TRUE)
+      width<-length(schema)
+      ok<-lengths(sp)+as.integer(trailing)==width;bad<-bad+sum(!ok)
       if(strict && any(!ok)) stop("Unexpected TSV column count in ",row$name,call.=FALSE)
       if(!any(ok)) next
-      m<-matrix(unlist(sp[ok],use.names=FALSE),ncol=length(schema)+1L,byrow=TRUE)
-      m<-m[,seq_along(schema),drop=FALSE];colnames(m)<-schema
+      sp<-sp[ok]; trailing<-trailing[ok]
+      m<-matrix("",nrow=length(sp),ncol=width,dimnames=list(NULL,schema))
+      if(any(!trailing))m[!trailing,]<-matrix(unlist(sp[!trailing],use.names=FALSE),ncol=width,byrow=TRUE)
+      if(any(trailing))m[trailing,seq_len(width-1L)]<-matrix(unlist(sp[trailing],use.names=FALSE),ncol=width-1L,byrow=TRUE)
       Encoding(m)<-"UTF-8"
-      keep<-.match_rows(m,q);matched<-matched+sum(keep)
-      if(any(keep)) {
-        d<-as.data.frame(m[keep,q$columns,drop=FALSE],stringsAsFactors=FALSE)
-        d$.source_file<-row$name;d$.source_stream<-row$stream
-        .csv_rows(d,out)
-      }
+      handler(m)
     }},finally=close(con))
   }
-  data.frame(row,rows=n,matches=matched,malformed=bad,invalid_utf8=encoding_bad,stringsAsFactors=FALSE)
+  list(rows=n,malformed=bad,invalid_utf8=encoding_bad,multiline_records=multiline,multiline_extra_lines=extra_lines)
+}
+.scan_zip <- function(path,row,q,out,chunk_rows=2000L,strict=TRUE) {
+  matched<-0
+  z<-.scan_blocks(path,row,q$table,function(m) {
+    keep<-.match_rows(m,q);matched<<-matched+sum(keep)
+    if(any(keep)) {
+      d<-as.data.frame(m[keep,q$columns,drop=FALSE],stringsAsFactors=FALSE)
+      d$.source_file<-row$name;d$.source_stream<-row$stream
+      .csv_rows(d,out)
+    }
+  },chunk_rows,strict)
+  data.frame(row,rows=z$rows,matches=matched,malformed=z$malformed,invalid_utf8=z$invalid_utf8,multiline_records=z$multiline_records,multiline_extra_lines=z$multiline_extra_lines,raw_stream_audited=TRUE,stringsAsFactors=FALSE)
 }
 .atomic_rds <- function(obj,path) { tmp<-paste0(path,".part");saveRDS(obj,tmp);if(file.exists(path)) stop("Refusing to overwrite ",path,call.=FALSE);if(!file.rename(tmp,path)) stop("Cannot write: ",path,call.=FALSE) }
 .group_paths <- function(out,day,stream) {
@@ -284,16 +443,17 @@ gdelt_files <- function(output_dir) {
   if(any(!file.exists(p)))stop("A completed receipt has no corresponding data file.",call.=FALSE);unname(p)
 }
 gdelt_coverage <- function(output_dir,detail=FALSE) {
+  if(.is_multi(output_dir)) return(gdelt_multi_coverage(output_dir,detail))
   r<-.receipts(output_dir);if(!length(r))return(data.frame())
-  o<-lapply(r,function(y){z<-readRDS(y);l<-z$ledger; p<-file.path(output_dir,"data",l$stream[1],substr(l$day[1],1,4),paste0(l$day[1],".csv.gz")); if(!file.exists(p)||file.info(p)$size!=z$output_bytes)stop("Completed extract is missing or changed: ",p,call.=FALSE);if(!"invalid_utf8"%in%names(l)) l$invalid_utf8<-NA_real_;if(detail)return(l);data.frame(day=l$day[1],stream=l$stream[1],files=nrow(l),bytes=sum(l$bytes),rows=sum(l$rows),matches=sum(l$matches),malformed=sum(l$malformed),invalid_utf8=sum(l$invalid_utf8),slot_complete=identical(sort(substr(l$name,1,14)),paste0(l$day[1],sprintf("%02d%02d00",rep(0:23,each=4),rep(c(0,15,30,45),24)))),stringsAsFactors=FALSE)})
+  o<-lapply(r,function(y){z<-readRDS(y);l<-z$ledger; p<-file.path(output_dir,"data",l$stream[1],substr(l$day[1],1,4),paste0(l$day[1],".csv.gz")); if(!file.exists(p)||file.info(p)$size!=z$output_bytes)stop("Completed extract is missing or changed: ",p,call.=FALSE);if(!"invalid_utf8"%in%names(l)) l$invalid_utf8<-NA_real_;l<-.multiline_ledger(l);if(detail)return(l);data.frame(day=l$day[1],stream=l$stream[1],files=nrow(l),bytes=sum(l$bytes),rows=sum(l$rows),matches=sum(l$matches),malformed=sum(l$malformed),invalid_utf8=sum(l$invalid_utf8),multiline_records=.known_sum(l$multiline_records),multiline_extra_lines=.known_sum(l$multiline_extra_lines),multiline_audited_files=sum(!is.na(l$multiline_records)),raw_audited_files=sum(l$raw_stream_audited%in%TRUE),slot_complete=identical(sort(substr(l$name,1,14)),paste0(l$day[1],sprintf("%02d%02d00",rep(0:23,each=4),rep(c(0,15,30,45),24)))),stringsAsFactors=FALSE)})
   d<-do.call(rbind,o);row.names(d)<-NULL;d
 }
 # Completeness describes 96 acquisition slots per stream, not unique articles or all news on Earth.
 gdelt_daily <- function(output_dir) {
-  cfg<-readRDS(file.path(output_dir,"query.rds"));c<-gdelt_coverage(output_dir)
+  cfg<-readRDS(file.path(output_dir,"query.rds"));if(identical(cfg$kind,"multi")) return(gdelt_multi_daily(output_dir));c<-gdelt_coverage(output_dir)
   days<-format(seq(as.Date(cfg$from),as.Date(cfg$to),by="day"),"%Y%m%d")
   grid<-expand.grid(day=days,stream=cfg$streams,stringsAsFactors=FALSE)
-  if(nrow(c)) grid<-merge(grid,c,by=c("day","stream"),all.x=TRUE) else {for(n in c("files","bytes","rows","matches","malformed","invalid_utf8")) grid[[n]]<-NA_real_;grid$slot_complete<-NA}
+  if(nrow(c)) grid<-merge(grid,c,by=c("day","stream"),all.x=TRUE) else {for(n in c("files","bytes","rows","matches","malformed","invalid_utf8","multiline_records","multiline_extra_lines","multiline_audited_files","raw_audited_files")) grid[[n]]<-NA_real_;grid$slot_complete<-NA}
   grid$observed_files<-ifelse(is.na(grid$files),0,grid$files)
   grid$complete<-!is.na(grid$slot_complete)&grid$slot_complete&!is.na(grid$malformed)&grid$malformed==0
   grid$observed_share<-ifelse(!is.na(grid$rows)&grid$rows>0,grid$matches/grid$rows,NA_real_)
@@ -304,7 +464,7 @@ gdelt_daily <- function(output_dir) {
 gdelt_parquet <- function(output_dir,parquet_dir,compression_level=6L) {
   if(!requireNamespace("arrow",quietly=TRUE))stop("Install the optional arrow package first.",call.=FALSE)
   dest<-.dir(parquet_dir);cfg<-readRDS(file.path(output_dir,"query.rds")); files<-gdelt_files(output_dir)
-  all_fields<-c(cfg$query$columns,".source_file",".source_stream")
+  all_fields<-if(identical(cfg$kind,"multi")) c(cfg$columns,".query_id",".source_file",".source_stream") else c(cfg$query$columns,".source_file",".source_stream")
   for(f in files){
     stream<-basename(dirname(dirname(f))); d<-.dir(file.path(dest,stream,basename(dirname(f)))); name<-file.path(d,sub("\\.csv\\.gz$",".parquet",basename(f)))
     if(file.exists(name))stop("Refusing to overwrite ",name,call.=FALSE)

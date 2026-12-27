@@ -1,3 +1,29 @@
+# gdeltResearch 0.2.3
+
+- Support historical multiline Extras continuations that close the original PAGE_* element and include additional complete PAGE_* elements.
+- When continue_on_error is enabled, continue processing other sources after a parsing error and retain their verified checkpoints; never finalize the failed group.
+- Size raw read blocks to small ZIP members when appropriate.
+
+# gdeltResearch 0.2.2 (development candidate)
+
+- Read ZIP members in bounded raw blocks to preserve literal 0xff bytes (which unz/readLines can treat as EOF); track raw-byte audited sources.
+- Recover verifiable multiline PAGE_* Extras elements in historical GKG input, retaining embedded newlines within quoted CSV fields. Keep other malformed rows subject to the existing strict policy.
+- Record repaired logical rows and extra physical lines in the source ledger; old checkpoints remain compatible. Older repair counts are unknown (NA), with audited-source counts shown in summaries.
+
+# gdeltResearch 0.2.1 (development candidate)
+
+- Scan each official manifest once for the requested annual plans; use temporary disk partitions rather than retaining the entire history in memory.
+- Add source-byte and elapsed-time based `gdelt_estimate()` and in-run multi-query progress/ETA.
+- Evaluate literal OR patterns in one regular-expression pass per field; keep arbitrary regex semantics unchanged.
+- Aggregate summarized coverage incrementally rather than retaining all source-level query ledgers.
+
+# gdeltResearch 0.2.0 (development candidate)
+
+- Add named multi-query retrieval, one ZIP acquisition and parse per source, with per-query outputs and coverage.
+- Save checksum-verified per-source checkpoints and merge finalized daily extracts. Resume an interrupted day at completed source boundaries.
+- Add an optional size-limited ZIP cache with oldest-access eviction and per-call source-transfer counters.
+- Distinguish listed, processed, absent, interrupted, checkpointed and partial/complete source coverage.
+
 # gdeltResearch 0.1.3
 
 - Prepare author and maintainer metadata, package citation and English documentation for a prospective public release.
