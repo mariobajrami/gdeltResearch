@@ -1,0 +1,21 @@
+Package: gdeltResearch
+Type: Package
+Title: Reproducible, Memory-Conscious Access to GDELT 2.0
+Version: 0.1.3
+Authors@R: person("Mario", "Bajrami", role = c("aut", "cre", "cph"), email = "mariobaj041@gmail.com")
+Description: Retrieve and filter the public Global Database of Events, Language,
+    and Tone (GDELT) 2.0 core tables directly from the official file indices.
+    Process small batches, verify source checksums, produce compressed local
+    extracts and retain coverage records for reproducible research. Supports
+    the Events, Mentions and Global Knowledge Graph tables, both official
+    language streams, literal or regular-expression metadata filters,
+    resumable daily extracts and optional Parquet conversion. Source
+    checksums and row counts distinguish incomplete acquisition from
+    observed zero matches. Data source: the GDELT Project
+    <https://www.gdeltproject.org/data.html>.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends: R (>= 4.1.0)
+Imports: utils, tools, stats
+Suggests: arrow
+NeedsCompilation: no
