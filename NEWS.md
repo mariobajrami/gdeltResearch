@@ -1,3 +1,7 @@
+# gdeltResearch 0.2.4
+
+- Use geographic query examples and fictional names in synthetic regression fixtures. No changes to the retrieval, parsing, coverage or progress algorithms.
+
 # gdeltResearch 0.2.3
 
 - Support historical multiline Extras continuations that close the original PAGE_* element and include additional complete PAGE_* elements.

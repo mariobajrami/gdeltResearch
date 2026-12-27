@@ -1,7 +1,7 @@
 Package: gdeltResearch
 Type: Package
 Title: Reproducible, Memory-Conscious Access to GDELT 2.0
-Version: 0.2.3
+Version: 0.2.4
 Authors@R: person("Mario", "Bajrami", role = c("aut", "cre", "cph"), email = "mariobaj041@gmail.com")
 Description: Retrieve and filter the public Global Database of Events, Language,
     and Tone (GDELT) 2.0 core tables directly from the official file indices.

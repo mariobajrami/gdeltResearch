@@ -104,14 +104,12 @@ not keep raw ZIPs. Cache eviction is by last use, not data significance.
 x <- gdelt_latest(tables = "gkg")
 d <- as.Date(x$day, "%Y%m%d")
 queries <- list(
-  Tesla = list(terms = c("Tesla", "Elon Musk"),
-               fields = c("V2Persons", "V2Organizations")),
-  NVIDIA = list(terms = c("NVIDIA", "Jensen Huang"),
-                fields = c("V2Persons", "V2Organizations"))
+  Rome = list(terms = c("Rome", "Roma"), fields = "V2Locations"),
+  Madrid = list(terms = "Madrid", fields = "V2Locations")
 )
 res <- gdelt_search_multi(min(d), max(d), queries, catalog = x,
-  columns = c("GKGRECORDID", "DATE", "V2Persons", "V2Organizations"),
-  output_dir = "company_metadata")
+  columns = c("GKGRECORDID", "DATE", "DocumentIdentifier", "V2Locations"),
+  output_dir = "city_metadata")
 gdelt_daily(res$output_dir)
 res$transfer
 }

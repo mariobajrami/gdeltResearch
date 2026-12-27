@@ -73,10 +73,10 @@ length(gdelt_schema("gkg"))
 \dontrun{
 gdelt_plan("2026-01-01", "2026-01-02", tables = "gkg")
 r <- gdelt_search("2026-01-01", "2026-01-02", table = "gkg",
-    terms = c("Tesla", "Elon Musk"),
-    fields = c("V2Persons", "V2Organizations", "AllNames"),
-    columns = c("GKGRECORDID", "DATE", "DocumentIdentifier", "V2Tone"),
-    output_dir = "gdelt_tesla")
+    terms = c("Rome", "Roma"),
+    fields = "V2Locations",
+    columns = c("GKGRECORDID", "DATE", "DocumentIdentifier", "V2Locations", "V2Tone"),
+    output_dir = "gdelt_rome")
 gdelt_daily(r$output_dir)
 }
 }

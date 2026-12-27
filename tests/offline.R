@@ -10,11 +10,11 @@ b<-a;b$bytes<-101
 stopifnot(inherits(try(check(rbind(a,b)),silent=TRUE),"try-error"))
 query<-getFromNamespace(".query","gdeltResearch");match_rows<-getFromNamespace(".match_rows","gdeltResearch")
 m<-matrix("",nrow=3,ncol=27,dimnames=list(NULL,gdelt_schema("gkg")))
-m[,"V2Persons"]<-c("Elon Musk,10","Elon Musk,90","John Doe,2");m[,"V2Organizations"]<-c("Tesla,40","SpaceX,4","Tesla,12")
-q<-query("gkg",c("Tesla","Elon Musk"),c("V2Persons","V2Organizations"),"all",FALSE,list(),NULL)
+m[,"V2Persons"]<-c("Example Researcher,10","Example Researcher,90","Another Example,2");m[,"V2Organizations"]<-c("Sample Harbor,40","Sample Observatory,4","Sample Harbor,12")
+q<-query("gkg",c("Sample Harbor","Example Researcher"),c("V2Persons","V2Organizations"),"all",FALSE,list(),NULL)
 stopifnot(identical(match_rows(m,q),c(TRUE,FALSE,FALSE)))
 q$mode<-"any";stopifnot(all(match_rows(m,q)))
-q$terms<-character();q$filters<-list(V2Organizations="Tesla,40");stopifnot(identical(match_rows(m,q),c(TRUE,FALSE,FALSE)))
+q$terms<-character();q$filters<-list(V2Organizations="Sample Harbor,40");stopifnot(identical(match_rows(m,q),c(TRUE,FALSE,FALSE)))
 # A missing day is not an observed zero.
 d<-tempfile();dir.create(d);saveRDS(list(from="2026-01-01",to="2026-01-02",streams=c("eng","translation")),file.path(d,"query.rds"));z<-gdelt_daily(d)
 stopifnot(nrow(z)==4L,all(!z$complete),all(is.na(z$full_day_matches)),all(is.na(z$matches)))
@@ -39,7 +39,7 @@ unlink(d,recursive=TRUE)
 # so exercise the portable single-source validation path in routine checks.
 stopifnot(inherits(try(gdelt_search("2026-01-01","2026-01-01",output_dir=tempfile(),workers=9L),silent=TRUE),"try-error"))
 # Literal matching remains case-insensitive.
-q<-query("gkg",c("tesla","ELON MUSK"),c("V2Persons","V2Organizations"),"all",FALSE,list(),NULL)
+q<-query("gkg",c("sample harbor","EXAMPLE RESEARCHER"),c("V2Persons","V2Organizations"),"all",FALSE,list(),NULL)
 stopifnot(identical(match_rows(m,q),c(TRUE,FALSE,FALSE)))
 
 # Test raw UTF-8 output, invalid bytes and trailing empty TSV fields.

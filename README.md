@@ -1,4 +1,4 @@
-# gdeltResearch 0.2.3
+# gdeltResearch 0.2.4
 
 **Auditable, memory-conscious access to GDELT 2.0 from R**
 
@@ -14,7 +14,7 @@ who need reproducible extracts, rather than a local copy of the entire corpus.
 - Distinguish observed zero matches from incomplete or unprocessed days.
 
 This independent MIT-licensed research package is not affiliated with or
-endorsed by the GDELT Project. Version 0.2.3 is the public release prepared for
+endorsed by the GDELT Project. Version 0.2.4 is the public release prepared for
 initial CRAN submission. The source repository is
 [github.com/mariobajrami/gdeltResearch](https://github.com/mariobajrami/gdeltResearch).
 
@@ -30,7 +30,7 @@ packageVersion("gdeltResearch")
 ```
 
 The exact tagged release can also be installed using
-`remotes::install_github("mariobajrami/gdeltResearch@v0.2.3")` (requires
+`remotes::install_github("mariobajrami/gdeltResearch@v0.2.4")` (requires
 the optional remotes package). Install from CRAN after the package is accepted
 and published there.
 
@@ -53,13 +53,13 @@ gdelt_plan("2026-12-26", "2026-12-26", tables = "gkg",
 result <- gdelt_search(
   from = "2026-12-26", to = "2026-12-26",
   table = "gkg", streams = "eng",
-  terms = c("Tesla", "Elon Musk"),
-  fields = c("V2Persons", "V2Organizations"),
+  terms = c("Rome", "Roma"),
+  fields = "V2Locations",
   mode = "any",
   columns = c("GKGRECORDID", "DATE", "DocumentIdentifier",
-              "V2Persons", "V2Organizations", "V2Tone"),
+              "V2Locations", "V2Tone"),
   cache_dir = "GDELT_catalog",
-  output_dir = "Tesla_example",
+  output_dir = "Rome_example",
   workers = 4L
 )
 gdelt_daily(result$output_dir)
@@ -71,8 +71,9 @@ Both English and machine-translated streams are enabled by default. Choose
 `streams = "eng"` for a smaller English-only extract. To require all terms,
 use `mode = "all"`. Fields are matched across the selected columns; neither
 mode is validated entity resolution. Literal substring matches may be
-ambiguous. For research on co-mentions, retain the person/organization fields
-and independently validate the entity-pair classification.
+ambiguous. For geographic analysis, retain the original location field and independently
+validate the place names and geographic codes; a substring match is not a
+verified location assignment.
 
 ```r
 gdelt_schema("gkg")
@@ -125,7 +126,7 @@ coverage, denominator and publication-date decisions.
 
 ## Multi-query acquisition
 
-When studying several firms, the same source archive can be scanned once for
+When studying several places, the same source archive can be scanned once for
 all named queries. Query-specific matches are written with a `.query_id` column.
 A source record can match more than one query: never add counts across queries
 as if they measured unique news documents.
@@ -134,17 +135,14 @@ as if they measured unique news documents.
 x <- gdelt_latest(tables = "gkg")
 d <- as.Date(x$day, "%Y%m%d")
 queries <- list(
-  Tesla = list(terms = c("Tesla", "Elon Musk"),
-               fields = c("V2Persons", "V2Organizations")),
-  NVIDIA = list(terms = c("NVIDIA", "Jensen Huang"),
-                fields = c("V2Persons", "V2Organizations")),
-  Apple = list(terms = c("Apple", "Tim Cook"),
-               fields = c("V2Persons", "V2Organizations"))
+  Rome = list(terms = c("Rome", "Roma"), fields = "V2Locations"),
+  Madrid = list(terms = "Madrid", fields = "V2Locations"),
+  Paris = list(terms = "Paris", fields = "V2Locations")
 )
 res <- gdelt_search_multi(min(d), max(d), queries, table = "gkg",
-  catalog = x, output_dir = "Companies_multi",
+  catalog = x, output_dir = "Cities_multi",
   columns = c("GKGRECORDID", "DATE", "DocumentIdentifier",
-              "V2Persons", "V2Organizations", "V2Tone"),
+              "V2Locations", "V2Tone"),
   workers = 4L)
 gdelt_daily(res$output_dir)
 gdelt_multi_coverage(res$output_dir, detail = TRUE)
@@ -154,7 +152,7 @@ res$transfer
 All queries share the same source selection; each supports its own fields,
 literal or regex terms, any/all mode and exact filters. Use separate output
 directories for different queries. The metadata example uses exploratory OR
-matching. Validate each CEO-company association before drawing conclusions.
+matching. Validate geographic identifiers and distinguish ambiguous place names before drawing conclusions.
 
 ### Resume and cache
 
@@ -185,7 +183,7 @@ manageable daily files rather than arbitrarily large unfiltered outputs.
 
 ```r
 install.packages("arrow")
-gdelt_parquet("Tesla_example", "Tesla_parquet", compression_level = 6)
+gdelt_parquet("Rome_example", "Rome_parquet", compression_level = 6)
 ```
 
 Selected columns are initially stored as character values so identifiers and
@@ -195,8 +193,7 @@ ZIP containers. Existing Parquet outputs are not overwritten.
 ## Validation
 
 - Real English-stream day, 26 December 2026: 96 files, 50,164 scanned rows,
-  110 Tesla/Musk matches using literal OR across V2Persons and V2Organizations,
-  no malformed rows, two reported UTF-8 anomalies. The same counts were
+  no malformed rows, two reported UTF-8 anomalies. The same filtered counts were
   reproduced in the author's Windows R session and a Linux R 4.5.0 session.
   Download speed depends on upstream service and local bandwidth.
 - Offline synthetic outage: 1,665 intentionally missing slots, partial and
@@ -214,16 +211,14 @@ ZIP containers. Existing Parquet outputs are not overwritten.
 - Earlier live pilot, 27 December 2026: 6 source files, 6,795 records
   (Events 1,332; Mentions 3,405; GKG 2,058) across both streams; zero
   malformed rows. Metadata filter results exactly matched separate local
-  filtering of the corresponding extracts. GKG Tesla/Musk matches were
-  3 English and 1 translated, exactly reproduced in the author's Windows
-  session. The two invalid UTF-8 rows were reported and retained. These
+  filtering of the corresponding extracts and the author's Windows session.
+  The two invalid UTF-8 rows were reported and retained. These
   were snapshot files, not complete daily counts.
 - Historical GKG regression, 13 June 2018: all 93 listed English-stream
   ZIPs checked against the manifest (1,087,854,500 compressed bytes),
   275,437 logical metadata records, six multiline records reconstructed
-  (seven extra physical lines), zero malformed records. Three example
-  queries produced 747 Tesla/Musk, 182 NVIDIA/Huang and 526 Apple/Cook
-  matches, exactly matching independent filtering and the author's Windows
+  (seven extra physical lines), zero malformed records. Multi-query
+  matches agreed exactly with independent filtering and the author's Windows
   run. Three nominal slots were not listed; no full-day count was inferred.
   Reused receipts from older readers retain unknown raw-stream audit status.
   The current reader preserves literal 0xff bytes for the encoding audit.

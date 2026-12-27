@@ -22,8 +22,8 @@ while cur<=end:
             fields[4]=b'https://example.invalid/'+(b'ni\xf1o' if day=='20250614' and cur.hour==0 and cur.minute==0 and ridx==0 else b'neutral')
             # GKG V2Persons and V2Organizations: see package schema.
             match = day in ('20250614','20250702') and cur.minute%30==0 and ridx==0
-            fields[12]= b'Elon Musk,10' if match else b'Jane Example,10'
-            fields[14]= b'Tesla,20' if match else b'Example Ltd,20'
+            fields[12]= b'Example Researcher,10' if match else b'Jane Example,10'
+            fields[14]= b'Sample Harbor,20' if match else b'Example Ltd,20'
             if match: expected.append(rid)
             content.append(b'\t'.join(fields))
         if stamp=='20250703000000': content=[] # valid ZIP, empty data member

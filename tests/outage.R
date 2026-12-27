@@ -28,7 +28,7 @@ e$.download_batch <- function(g,paths,retries,timeout) {
   state$downloads <- c(state$downloads,g$name)
   invisible(paths)
 }
-args<-list(from="2025-06-13",to="2025-07-03",table="gkg",terms=c("Tesla","Elon Musk"),fields=c("V2Persons","V2Organizations"),mode="all",columns=c("GKGRECORDID","DATE","DocumentIdentifier","V2Persons","V2Organizations"),streams="eng",catalog=g,verify_existing=TRUE,strict=TRUE,delay=0)
+args<-list(from="2025-06-13",to="2025-07-03",table="gkg",terms=c("Sample Harbor","Example Researcher"),fields=c("V2Persons","V2Organizations"),mode="all",columns=c("GKGRECORDID","DATE","DocumentIdentifier","V2Persons","V2Organizations"),streams="eng",catalog=g,verify_existing=TRUE,strict=TRUE,delay=0)
 d<-tempfile("resumed-");c<-tempfile("clean-")
 a<-suppressWarnings(do.call(e$gdelt_search,c(args,list(output_dir=d,workers=4L,continue_on_error=TRUE))))
 stopifnot(a$failed_groups==1)

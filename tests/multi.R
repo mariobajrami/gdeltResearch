@@ -13,7 +13,7 @@ fixtures<-file.path(fixture_dir,"fixtures")
 g<-e$.parse_index(readLines(file.path(fixture_dir,"manifest.txt")),"eng");g<-g[grepl("^202506140[0-1]",g$name)|grepl("^202507020[3-4]",g$name),];row.names(g)<-NULL
 # 8 on each side of the known simulated gap.
 stopifnot(nrow(g)==16)
-queries<-list(tesla=list(terms=c("Tesla","Elon Musk"),fields=c("V2Persons","V2Organizations"),mode="all"),jane=list(terms="Jane Example",fields="V2Persons"),overlap=list(terms="Tesla",fields="V2Organizations"),none=list(terms="UNMATCHEDTOKEN",fields="V2Persons"))
+queries<-list(harbor=list(terms=c("Sample Harbor","Example Researcher"),fields=c("V2Persons","V2Organizations"),mode="all"),jane=list(terms="Jane Example",fields="V2Persons"),overlap=list(terms="Sample Harbor",fields="V2Organizations"),none=list(terms="UNMATCHEDTOKEN",fields="V2Persons"))
 cols<-c("GKGRECORDID","DATE","DocumentIdentifier","V2Persons","V2Organizations")
 state<-new.env();state$fail<-TRUE;state$seen<-character()
 e$.download_batch<-function(g,paths,retries,timeout){
@@ -36,8 +36,8 @@ for(fold in c("coverage","checkpoints")){
 state$fail<-FALSE;state$seen<-character()
 b<-do.call(e$gdelt_search_multi,c(args,list(output_dir=out)))
 stopifnot(b$failed_groups==0,b$transfer$network_files==6,b$transfer$reused_files==10,length(state$seen)==6L,all(startsWith(state$seen,"20250614")),length(e$gdelt_multi_files(out,TRUE))==2L)
-stopifnot(sum(b$coverage$raw_audited_files[b$coverage$query_id=="tesla"])==6L)
-stopifnot(sum(b$coverage$multiline_audited_files[b$coverage$query_id=="tesla"])==6L)
+stopifnot(sum(b$coverage$raw_audited_files[b$coverage$query_id=="harbor"])==6L)
+stopifnot(sum(b$coverage$multiline_audited_files[b$coverage$query_id=="harbor"])==6L)
 stopifnot(b$progress$total_files==16,b$progress$completed_files==16,b$progress$total_bytes==sum(g$bytes),b$progress$completed_bytes==sum(g$bytes))
 z<-e$gdelt_multi_daily(out)
 stopifnot(all(z$status[z$day%in%c("20250614","20250702")]=="partial_source_coverage"),all(is.na(z$full_day_matches)),all(z$matches[z$query_id=="none"&z$observed_files>0]==0))
