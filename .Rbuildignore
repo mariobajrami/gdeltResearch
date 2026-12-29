@@ -1,7 +1,4 @@
 ^\.github$
-^\.gitignore$
 ^LICENSE\.md$
 ^cran-comments\.md$
-^.*\.Rcheck$
-^gdeltResearch_.*\.tar\.gz$
-^tools$
+^\.gitignore$

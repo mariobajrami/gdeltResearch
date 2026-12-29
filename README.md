@@ -1,10 +1,10 @@
-# gdeltResearch 0.2.4
+# gdeltResearch 0.3.0
 
 **Auditable, memory-conscious access to GDELT 2.0 from R**
 
 `gdeltResearch` retrieves and filters the official GDELT 2.0 Events, Mentions
 and Global Knowledge Graph (GKG) file archive. It is intended for researchers
-who need reproducible extracts, rather than a local copy of the entire corpus.
+who need reproducible extracts or a local archive of selected metadata columns.
 
 - No BigQuery account or API key. The core interface is written in base R.
 - Plan network input before fetching, select metadata fields and language streams,
@@ -14,8 +14,8 @@ who need reproducible extracts, rather than a local copy of the entire corpus.
 - Distinguish observed zero matches from incomplete or unprocessed days.
 
 This independent MIT-licensed research package is not affiliated with or
-endorsed by the GDELT Project. Version 0.2.4 is the public release prepared for
-initial CRAN submission. The source repository is
+endorsed by the GDELT Project. Version 0.3.0 adds an optional local DuckDB archive and preserves
+the acquisition interface. The source repository is
 [github.com/mariobajrami/gdeltResearch](https://github.com/mariobajrami/gdeltResearch).
 
 ## Install from a local source release
@@ -30,7 +30,7 @@ packageVersion("gdeltResearch")
 ```
 
 The exact tagged release can also be installed using
-`remotes::install_github("mariobajrami/gdeltResearch@v0.2.4")` (requires
+`remotes::install_github("mariobajrami/gdeltResearch@v0.3.0")` (requires
 the optional remotes package). Install from CRAN after the package is accepted
 and published there.
 
@@ -60,7 +60,7 @@ result <- gdelt_search(
               "V2Locations", "V2Tone"),
   cache_dir = "GDELT_catalog",
   output_dir = "Rome_example",
-  workers = 4L
+  workers = 2L
 )
 gdelt_daily(result$output_dir)
 gdelt_coverage(result$output_dir, detail = TRUE)
@@ -98,8 +98,10 @@ fields or dates require a separate output directory. Refreshing a catalog
 that conflicts with an already completed group is an error, not an overwrite.
 
 `workers` controls **concurrent HTTP transfers**, not parser CPU cores
-(1–8, default 4). Use fewer workers if the connection or upstream service
-becomes unstable. Each batch is processed sequentially and temporary ZIP files
+(1–8, default 2). Use fewer workers if the connection or upstream service
+becomes unstable. Use values above two only deliberately and within provider
+capacity and usage terms. Detectable HTTP rate limits or access refusals stop
+acquisition rather than retrying or continuing to another group. Each batch is processed sequentially and temporary ZIP files
 are removed. The amount of network data is unchanged by the batch size.
 
 `gdelt_daily()` distinguishes `matches` on observed files from
@@ -143,7 +145,7 @@ res <- gdelt_search_multi(min(d), max(d), queries, table = "gkg",
   catalog = x, output_dir = "Cities_multi",
   columns = c("GKGRECORDID", "DATE", "DocumentIdentifier",
               "V2Locations", "V2Tone"),
-  workers = 4L)
+  workers = 2L)
 gdelt_daily(res$output_dir)
 gdelt_multi_coverage(res$output_dir, detail = TRUE)
 res$transfer
@@ -252,3 +254,79 @@ The estimate is approximate, excludes catalog preparation and assumes constant t
 Historical GKG Extras fields occasionally contain line breaks. The reader now rejoins tab-free continuation lines only when the previous row has the expected schema, a GKG record ID, and an open PAGE_* element closed by the continuation, optionally followed by complete PAGE_* elements. Other unexpected widths remain strict errors by default. Coverage reports reconstructed logical rows and extra physical lines, with older receipt values marked unknown.
 
 With continue_on_error enabled, a source parsing error leaves that source unfinished but allows the rest of the group to be processed. The group remains incomplete and its verified checkpoints can be resumed later.
+
+## Optional local SQL archive with DuckDB and Parquet
+
+This version adds a DuckDB/Parquet backend, preserving the existing
+acquisition interface. First download **all rows of useful
+metadata columns** for a short period. Later ask unrelated SQL questions
+about those retained columns with no data downloads.
+
+```r
+install.packages(c("DBI", "duckdb"))
+library(gdeltResearch)
+gdelt_lake_build("2025-06-01", "2025-06-02", "city_lake",
+  columns = c("GKGRECORDID", "DATE", "DocumentIdentifier",
+              "V2Locations", "V2Themes", "V2Tone"),
+  streams = "eng", workers = 2, memory_limit = "512MB")
+gdelt_lake_query("city_lake",
+  'SELECT ".source_day" AS day, count(*) AS records FROM gdelt
+   WHERE contains(lower("V2Locations"), lower(?))
+   GROUP BY 1 ORDER BY 1', params = list("Rome"))
+gdelt_lake_coverage("city_lake")
+```
+
+Choose the fields before ingestion; excluded fields are not locally
+searchable. These are exploratory text matches, not a geocoded count or
+unique articles. Each stored source batch is immutable and checksummed.
+Do not start a multiyear build until you have measured disk needs and source
+throughput on a representative period. SQL does not scan GDELT files that
+were never acquired. Automatic DuckDB extension installation and autoloading
+are disabled. Use trusted local SQL; the view is not a security sandbox.
+
+
+### Incremental refresh and direct result export
+
+Append only newly listed ZIPs, including new
+slots in a partially acquired date, and write query results to disk without
+bringing all rows into R.
+
+```r
+gdelt_lake_refresh("2025-06-02", "2025-06-03", "city_lake")
+gdelt_lake_export("city_lake",
+  'SELECT * FROM gdelt WHERE contains(lower("V2Locations"), lower(?))',
+  "madrid_records.parquet", params = list("Madrid"))
+```
+
+Refresh obtains a fresh official manifest (or use a complete supplied catalog
+snapshot for the selected dates). Old ZIPs are never downloaded again when
+their source receipts remain valid. Missing or changed source listings are
+rejected rather than silently revised. Existing v1 local archives are safely
+upgraded on refresh; the original marker is saved as lake-v1.rds and prior
+Parquet files are unchanged. Use version 0.3.0 or a compatible later version for upgraded
+archives (older versions reject the v2 format). Pending deltas are not queried;
+the coverage table distinguishes partial acquisition from complete days.
+Parquet preserves SQL types; compressed CSV may lose type/null semantics.
+The export does not return all data into R; the engine can still need RAM
+and temporary disk space. Never overwrite an existing export.
+
+
+### Faster native Parquet acquisition and repeated query sessions
+
+Verified source ZIP metadata are processed
+in bounded blocks into native Parquet checkpoints, bypassing daily gzip
+recompression. Legacy verified CSV checkpoints remain usable. For repeated
+queries, keep a session open, or compute several aggregates in one scan.
+
+```r
+s <- gdelt_lake_open("city_lake")
+gdelt_lake_sql(s,
+  'SELECT count(*) FILTER (WHERE contains(lower("V2Locations"), lower(?))) AS Rome,
+          count(*) FILTER (WHERE contains(lower("V2Locations"), lower(?))) AS Paris
+   FROM gdelt', params = list("Rome", "Paris"))
+gdelt_lake_close(s)
+```
+
+Open sessions are fixed snapshots; close and reopen after refreshing the
+archive. This is a local engine, not a BigQuery service. Acquisition and
+query speed depend on disk, network, processor, fields and source volume.

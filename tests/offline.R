@@ -60,7 +60,9 @@ stopifnot(identical(match_rows(m2,q2),c(TRUE,FALSE,FALSE)))
 invisible(Sys.setlocale("LC_CTYPE",old_locale));unlink(dest)
 
 # Optional Parquet round trip (no network, no raw GDELT input).
-if (requireNamespace("arrow", quietly=TRUE)) {
+if (requireNamespace("arrow", quietly=TRUE) && utils::packageVersion("arrow") >= "7.0.0") {
+  cpu <- arrow::cpu_count(); io <- arrow::io_thread_count()
+  arrow::set_cpu_count(min(cpu,2L)); arrow::set_io_thread_count(min(io,2L))
   src <- tempfile(); dst <- tempfile(); dir.create(src)
   dir.create(file.path(src,"data","eng","2026"),recursive=TRUE)
   dir.create(file.path(src,"coverage","eng","2026"),recursive=TRUE)
@@ -73,7 +75,9 @@ if (requireNamespace("arrow", quietly=TRUE)) {
   getFromNamespace(".csv_rows","gdeltResearch")(data,con);close(con)
   saveRDS(list(catalog=data.frame(day="20260101",stream="eng")),file.path(src,"coverage","eng","2026","20260101.rds"))
   gdelt_parquet(src,dst)
+  stopifnot(arrow::cpu_count()==min(cpu,2L),arrow::io_thread_count()==min(io,2L))
   back <- as.data.frame(arrow::read_parquet(file.path(dst,"eng","2026","20260101.parquet")))
   stopifnot(identical(names(back),names(data)),all(vapply(seq_along(data),function(i) identical(back[[i]],data[[i]]),logical(1))))
   unlink(c(src,dst),recursive=TRUE)
+  arrow::set_cpu_count(cpu);arrow::set_io_thread_count(io)
 }

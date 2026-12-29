@@ -1,7 +1,7 @@
 Package: gdeltResearch
 Type: Package
 Title: Reproducible, Memory-Conscious Access to GDELT 2.0
-Version: 0.2.4
+Version: 0.3.0
 Authors@R: person("Mario", "Bajrami", role = c("aut", "cre", "cph"), email = "mariobaj041@gmail.com")
 Description: Retrieve and filter the public Global Database of Events, Language,
     and Tone (GDELT) 2.0 core tables directly from the official file indices.
@@ -10,15 +10,17 @@ Description: Retrieve and filter the public Global Database of Events, Language,
     the Events, Mentions and Global Knowledge Graph tables, both official
     language streams, literal or regular-expression metadata filters,
     resumable daily extracts, multi-query acquisition with per-source
-    checkpoints, bounded optional ZIP caching, and optional Parquet conversion. Source
-    checksums and row counts distinguish incomplete acquisition from
-    observed zero matches. Data source: the GDELT Project
+    checkpoints, bounded optional ZIP caching, and optional Parquet conversion.
+    An optional DuckDB backend supports incremental local SQL archives,
+    reusable SQL sessions and direct result export. Source checksums and row
+    counts distinguish incomplete acquisition from observed zero matches.
+    Data source: the GDELT Project
     <https://www.gdeltproject.org/data.html>.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1.0)
 Imports: utils, tools, stats
-Suggests: arrow
+Suggests: arrow (>= 7.0.0), DBI, duckdb (>= 2.0.1)
 NeedsCompilation: no
 URL: https://github.com/mariobajrami/gdeltResearch
 BugReports: https://github.com/mariobajrami/gdeltResearch/issues

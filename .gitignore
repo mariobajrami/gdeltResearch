@@ -5,6 +5,11 @@
 *.Rcheck/
 gdeltResearch_*.tar.gz
 GDELT_catalog/
-Tesla_example/
-Italy_events/
-Tesla_parquet/
+*_example/
+*_events/
+*_parquet/
+*_lake/
+*.parquet
+*.csv.gz
+*.sqlite
+*.duckdb

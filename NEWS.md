@@ -1,3 +1,21 @@
+# gdeltResearch 0.3.0
+
+- Add an optional DuckDB SQL archive with compressed daily Parquet partitions,
+  immutable source catalogs, coverage metadata, restart and zero-network reuse.
+- Incrementally append new sources without rewriting base partitions; keep
+  restartable delta receipts, safely migrate version-one archive metadata, and
+  reject changed source listings without overwriting prior data.
+- Parse verified ZIPs into native per-source Parquet checkpoints, avoiding
+  intermediate daily gzip recompression; reuse valid legacy CSV checkpoints.
+- Reuse an open DuckDB snapshot for repeated queries; directly export SQL results
+  to Zstandard Parquet or compressed CSV without materializing rows in R,
+  including parameterized filters.
+- Default to two concurrent HTTP transfers and stop acquisition on detectable
+  access restrictions or rate-limit responses without automatic retries.
+- Disable automatic DuckDB extension installation and autoloading; cap and
+  restore Arrow CPU and I/O pools during optional Parquet conversion.
+- Preserve the existing acquisition, encoding, coverage and resume interfaces.
+
 # gdeltResearch 0.2.4
 
 - Use geographic query examples and fictional names in synthetic regression fixtures. No changes to the retrieval, parsing, coverage or progress algorithms.
@@ -51,3 +69,4 @@
 - Sequential verified downloads, chunked TSV parsing, daily gzip CSV extracts, source receipts and coverage-aware daily counts.
 - Optional Arrow conversion to Parquet/Zstandard (not yet integration-tested).
 - No network calls in automated package examples or unit tests. Live tests on recent and historical files are supplemental.
+

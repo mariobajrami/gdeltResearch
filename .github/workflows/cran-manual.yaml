@@ -1,8 +1,6 @@
 name: CRAN preflight with manual
 on:
   push:
-    paths:
-      - '.github/workflows/cran-manual.yaml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +10,7 @@ jobs:
     env:
       _R_CHECK_FORCE_SUGGESTS_: 'false'
       _R_CHECK_CRAN_INCOMING_REMOTE_: 'true'
+      _R_CHECK_LIMIT_CORES_: 'TRUE'
       R_RD4PDF: 'times,hyper'
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +19,10 @@ jobs:
           r-version: devel
           use-public-rspm: true
       - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::DBI, any::duckdb, any::arrow
+          needs: check
       - name: Install documentation tools
         run: |
           sudo apt-get update -y

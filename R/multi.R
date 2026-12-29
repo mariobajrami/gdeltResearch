@@ -185,7 +185,7 @@
       for(j in seq_along(ids)){
         i<-ids[j];row<-g[i,,drop=FALSE];row.names(row)<-NULL
         result<-tryCatch(.multi_scan_part(files[j],row,queries,columns,out,chunk_rows,strict),error=function(e){
-          if(!continue_on_error)stop(e)
+          if(!continue_on_error||inherits(e,"gdelt_network_stop"))stop(e)
           scan_failures<<-c(scan_failures,paste0(row$name,": ",conditionMessage(e)))
           message("Source not finalized; valid sources will continue: ",row$name)
           NULL
@@ -224,8 +224,9 @@
   .multi_clear_parts(out,g)
   a
 }
-gdelt_search_multi <- function(from,to,queries,table=c("gkg","events","mentions"),columns=NULL,streams=c("eng","translation"),output_dir,cache_dir=file.path(output_dir,"catalog"),refresh=FALSE,chunk_rows=2000L,strict=TRUE,retries=3L,timeout=300,delay=0.15,continue_on_error=FALSE,verify_existing=TRUE,catalog=NULL,workers=4L,raw_cache_dir=NULL,cache_max_gb=2,progress=TRUE,progress_every=10L) {
+gdelt_search_multi <- function(from,to,queries,table=c("gkg","events","mentions"),columns=NULL,streams=c("eng","translation"),output_dir,cache_dir=file.path(output_dir,"catalog"),refresh=FALSE,chunk_rows=2000L,strict=TRUE,retries=3L,timeout=300,delay=0.15,continue_on_error=FALSE,verify_existing=TRUE,catalog=NULL,workers=2L,raw_cache_dir=NULL,cache_max_gb=2,progress=TRUE,progress_every=10L) {
   if(!is.numeric(workers)||length(workers)!=1L||is.na(workers)||!is.finite(workers)||workers!=as.integer(workers)||workers<1||workers>8)stop("workers must be an integer from 1 to 8.",call.=FALSE)
+  .download_limits(retries,timeout)
   if(!is.numeric(chunk_rows)||length(chunk_rows)!=1L||is.na(chunk_rows)||!is.finite(chunk_rows)||chunk_rows<1||chunk_rows!=as.integer(chunk_rows)||
      !is.numeric(retries)||length(retries)!=1L||is.na(retries)||!is.finite(retries)||retries<1||retries!=as.integer(retries)||
      !is.numeric(delay)||length(delay)!=1L||is.na(delay)||!is.finite(delay)||delay<0)stop("Invalid processing limits.",call.=FALSE)
@@ -287,7 +288,7 @@ gdelt_search_multi <- function(from,to,queries,table=c("gkg","events","mentions"
       },error=function(e){
         log<-file.path(out,"errors.csv");rec<-data.frame(day=g$day[1],stream=g$stream[1],error=conditionMessage(e),stringsAsFactors=FALSE)
         utils::write.table(rec,log,sep=",",row.names=FALSE,col.names=!file.exists(log),append=file.exists(log),qmethod="double")
-        errors<<-errors+1L;if(!continue_on_error)stop(e)
+        errors<<-errors+1L;if(!continue_on_error||inherits(e,"gdelt_network_stop"))stop(e)
       })
     }
   }

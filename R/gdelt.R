@@ -26,20 +26,64 @@ gdelt_schema <- function(table=c("gkg","events","mentions")) {
 .dir <- function(x) { dir.create(x,recursive=TRUE,showWarnings=FALSE); if(!dir.exists(x)) stop("Cannot create directory: ",x,call.=FALSE); normalizePath(x,winslash="/",mustWork=TRUE) }
 .empty_catalog <- function() data.frame(day=character(), stream=character(), table=character(), name=character(), bytes=double(), md5=character(), url=character(), stringsAsFactors=FALSE)
 
+# Stop on a detectable access refusal or rate-limit signal. download.file()
+# exposes HTTP errors as warnings/errors rather than a portable status field.
+# Treat an unspecified HTTP error conservatively; do not loop around it.
+.http_blocked <- function(messages) {
+  x <- paste(messages, collapse="\n")
+  grepl(paste0("(?i)\\b(?:401[[:space:]]+Unauthorized|403[[:space:]]+Forbidden|",
+               "429[[:space:]]+Too[[:space:]]+Many[[:space:]]+Requests|",
+               "Too[[:space:]]+Many[[:space:]]+Requests|HTTP[[:space:]]+response[[:space:]]+code[[:space:]]+said[[:space:]]+error)\\b",
+               "|\\bHTTP(?:/[0-9.]+)?(?:[[:space:]]+(?:status(?:[[:space:]]+code)?(?:[[:space:]]+was)?|error|returned))?[[:space:][:punct:]]*(?:401|403|429)\\b"),
+        x, perl=TRUE)
+}
+.http_permanent <- function(messages) {
+  grepl("(?i)\\bHTTP(?:/[0-9.]+)?(?:[[:space:]]+(?:status(?:[[:space:]]+code)?(?:[[:space:]]+was)?|error|returned))?[[:space:][:punct:]]*4[0-9]{2}\\b",
+        paste(messages,collapse="\n"),perl=TRUE)
+}
+.network_stop <- function(messages) {
+  stop(structure(list(message=paste0(
+    "GDELT access refused or rate-limited; acquisition stopped without retry. ",
+    "Wait for the provider's limit to reset and check its access conditions before resuming. ",
+    paste(messages,collapse="; ")),call=NULL),
+    class=c("gdelt_network_stop","error","condition")))
+}
+.download_file <- function(url,path) utils::download.file(url,path,mode="wb",method="libcurl",quiet=TRUE)
+.attempt_download <- function(url,path) {
+  notes <- character()
+  status <- tryCatch(withCallingHandlers(.download_file(url,path),
+    warning=function(w){notes<<-c(notes,conditionMessage(w));invokeRestart("muffleWarning")}),
+    error=function(e){notes<<-c(notes,conditionMessage(e));NULL})
+  if(.http_blocked(notes)){
+    unlink(path)
+    .network_stop(notes)
+  }
+  list(status=status,notes=notes,permanent=.http_permanent(notes))
+}
+.download_limits <- function(retries,timeout) {
+  if(!is.numeric(retries)||length(retries)!=1L||is.na(retries)||!is.finite(retries)||
+     retries!=floor(retries)||retries<1||retries>10)
+    stop("retries must be a positive whole number at most 10.",call.=FALSE)
+  if(!is.numeric(timeout)||length(timeout)!=1L||is.na(timeout)||!is.finite(timeout)||timeout<=0)
+    stop("timeout must be positive and finite.",call.=FALSE)
+}
 .download <- function(url,path,retries=3L,timeout=300,expected=NULL,md5=NULL) {
+  .download_limits(retries,timeout)
   old <- options(timeout=max(getOption("timeout",60),timeout)); on.exit(options(old),add=TRUE)
   for (i in seq_len(retries)) {
     unlink(path)
+    a <- .attempt_download(url,path)
     res <- tryCatch({
-      status <- suppressWarnings(utils::download.file(url,path,mode="wb",method="libcurl",quiet=TRUE))
-      if(!identical(as.integer(status),0L) || !file.exists(path) || file.info(path)$size<1) stop("empty or failed transfer")
+      if(!identical(as.integer(a$status),0L) || !file.exists(path) || file.info(path)$size<1)
+        stop(if(length(a$notes)) paste(a$notes,collapse="; ") else "empty or failed transfer")
       if(!is.null(expected) && file.info(path)$size!=expected) stop("size mismatch")
       if(!is.null(md5) && tolower(unname(tools::md5sum(path)))!=tolower(md5)) stop("MD5 mismatch")
       TRUE
     },error=function(e) conditionMessage(e))
     if(isTRUE(res)) return(invisible(path))
     unlink(path)
-    if(i<retries) Sys.sleep(2^i)
+    if(a$permanent)break
+    if(i<retries) Sys.sleep(min(2^i,30))
   }
   stop("Download failed: ",url," (",res,")",call.=FALSE)
 }
@@ -47,18 +91,20 @@ gdelt_schema <- function(table=c("gkg","events","mentions")) {
 # Libcurl accepts vectors of URLs and destinations. Bound the outstanding
 # requests by the caller's batch size; validate every transfer independently.
 .download_batch <- function(g,paths,retries,timeout) {
+  .download_limits(retries,timeout)
   if(nrow(g)==1L) {
     .download(g$url,paths,retries,timeout,g$bytes,g$md5)
     return(invisible(paths))
   }
   old<-options(timeout=max(getOption("timeout",60),timeout));on.exit(options(old),add=TRUE)
   unlink(paths)
-  tryCatch(suppressWarnings(utils::download.file(g$url,paths,mode="wb",
-    method="libcurl",quiet=TRUE)),error=function(e) NULL)
+  a <- .attempt_download(g$url,paths)
   info<-file.info(paths)$size
   ok<-!is.na(info) & info==g$bytes
   if(any(ok)) ok[ok]<-tolower(unname(tools::md5sum(paths[ok])))==tolower(g$md5[ok])
   ok[is.na(ok)]<-FALSE
+  if(any(!ok)&&a$permanent)
+    stop("Download batch encountered a non-retryable HTTP response: ",paste(a$notes,collapse="; "),call.=FALSE)
   for(i in which(!ok)) .download(g$url[i],paths[i],retries,timeout,g$bytes[i],g$md5[i])
   invisible(paths)
 }
@@ -409,9 +455,10 @@ gdelt_estimate <- function(from,to,benchmark_bytes,benchmark_seconds,tables="gkg
   invisible(old)
 }
 
-gdelt_search <- function(from,to,table=c("gkg","events","mentions"),terms=character(),fields=NULL,mode=c("any","all"),regex=FALSE,filters=list(),columns=NULL,streams=c("eng","translation"),output_dir,cache_dir=file.path(output_dir,"catalog"),refresh=FALSE,chunk_rows=2000L,strict=TRUE,retries=3L,timeout=300,delay=0.15,continue_on_error=FALSE,verify_existing=FALSE,catalog=NULL,workers=4L) {
+gdelt_search <- function(from,to,table=c("gkg","events","mentions"),terms=character(),fields=NULL,mode=c("any","all"),regex=FALSE,filters=list(),columns=NULL,streams=c("eng","translation"),output_dir,cache_dir=file.path(output_dir,"catalog"),refresh=FALSE,chunk_rows=2000L,strict=TRUE,retries=3L,timeout=300,delay=0.15,continue_on_error=FALSE,verify_existing=FALSE,catalog=NULL,workers=2L) {
   if(!is.numeric(workers)||length(workers)!=1L||is.na(workers)||!is.finite(workers)||workers!=as.integer(workers)||workers<1||workers>8) stop("workers must be an integer from 1 to 8.",call.=FALSE)
   workers<-as.integer(workers)
+  .download_limits(retries,timeout)
   table<-match.arg(table);mode<-match.arg(mode);streams<-sort(unique(match.arg(streams,names(.index),several.ok=TRUE)))
   b<-.bounds(from,to);q<-.query(table,terms,fields,mode,regex,filters,columns)
   if(length(chunk_rows)!=1L||is.na(chunk_rows)||chunk_rows<1||length(retries)!=1L||is.na(retries)||retries<1||length(delay)!=1L||is.na(delay)||delay<0)stop("Invalid processing limits.",call.=FALSE)
@@ -429,7 +476,7 @@ gdelt_search <- function(from,to,table=c("gkg","events","mentions"),terms=charac
       tryCatch({r<-.run_group(g,q,out,as.integer(chunk_rows),strict,as.integer(retries),timeout,delay,verify_existing,workers);message(g$day[1]," ",g$stream[1],": ",sum(r$ledger$matches)," / ",sum(r$ledger$rows)," rows.");if("invalid_utf8"%in%names(r$ledger) && sum(r$ledger$invalid_utf8)>0) message("  ",sum(r$ledger$invalid_utf8)," row(s) contained invalid UTF-8 bytes, escaped as <xx>.")},error=function(e){
         log<-file.path(out,"errors.csv"); rec<-data.frame(day=g$day[1],stream=g$stream[1],error=conditionMessage(e),stringsAsFactors=FALSE)
         utils::write.table(rec,log,sep=",",row.names=FALSE,col.names=!file.exists(log),append=file.exists(log),qmethod="double")
-        errors<<-errors+1L;if(!continue_on_error)stop(e)
+        errors<<-errors+1L;if(!continue_on_error||inherits(e,"gdelt_network_stop"))stop(e)
       })
     }
   }
@@ -462,7 +509,15 @@ gdelt_daily <- function(output_dir) {
   grid[order(grid$day,grid$stream),,drop=FALSE]
 }
 gdelt_parquet <- function(output_dir,parquet_dir,compression_level=6L) {
-  if(!requireNamespace("arrow",quietly=TRUE))stop("Install the optional arrow package first.",call.=FALSE)
+  if(!requireNamespace("arrow",quietly=TRUE)||utils::packageVersion("arrow")<"7.0.0")
+    stop("Install the optional arrow package (version 7.0.0 or later) first.",call.=FALSE)
+  # Limit libarrow's worker pools during conversion; restore the caller's
+  # settings even if an output validation or write fails.
+  cpu<-arrow::cpu_count(); io<-arrow::io_thread_count()
+  on.exit(arrow::set_cpu_count(cpu),add=TRUE)
+  on.exit(arrow::set_io_thread_count(io),add=TRUE)
+  arrow::set_cpu_count(min(2L,cpu))
+  arrow::set_io_thread_count(min(2L,io))
   dest<-.dir(parquet_dir);cfg<-readRDS(file.path(output_dir,"query.rds")); files<-gdelt_files(output_dir)
   all_fields<-if(identical(cfg$kind,"multi")) c(cfg$columns,".query_id",".source_file",".source_stream") else c(cfg$query$columns,".source_file",".source_stream")
   for(f in files){

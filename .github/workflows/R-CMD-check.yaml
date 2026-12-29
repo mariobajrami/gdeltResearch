@@ -19,6 +19,7 @@ jobs:
     env:
       _R_CHECK_FORCE_SUGGESTS_: 'false'
       _R_CHECK_CRAN_INCOMING_REMOTE_: 'false'
+      _R_CHECK_LIMIT_CORES_: 'TRUE'
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-pandoc@v2
@@ -26,11 +27,20 @@ jobs:
         with:
           r-version: ${{ matrix.r }}
           use-public-rspm: true
-      - name: Install optional Arrow for Windows round-trip test
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::DBI, any::duckdb
+          needs: check
+      - name: Require DuckDB and DBI for SQL archive tests
+        shell: Rscript {0}
+        run: |
+          stopifnot(requireNamespace("DBI", quietly = TRUE),
+                    requireNamespace("duckdb", quietly = TRUE),
+                    utils::packageVersion("duckdb") >= "2.0.1")
+      - name: Require Arrow on Windows for Parquet round-trip test
         if: matrix.os == 'windows-latest'
         shell: Rscript {0}
         run: |
-          install.packages("arrow", repos = "https://cloud.r-project.org")
           stopifnot(requireNamespace("arrow", quietly = TRUE))
       - name: Build source
         shell: Rscript {0}

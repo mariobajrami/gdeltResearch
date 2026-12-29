@@ -30,7 +30,7 @@ e$.download_batch <- function(g,paths,retries,timeout) {
 }
 args<-list(from="2025-06-13",to="2025-07-03",table="gkg",terms=c("Sample Harbor","Example Researcher"),fields=c("V2Persons","V2Organizations"),mode="all",columns=c("GKGRECORDID","DATE","DocumentIdentifier","V2Persons","V2Organizations"),streams="eng",catalog=g,verify_existing=TRUE,strict=TRUE,delay=0)
 d<-tempfile("resumed-");c<-tempfile("clean-")
-a<-suppressWarnings(do.call(e$gdelt_search,c(args,list(output_dir=d,workers=4L,continue_on_error=TRUE))))
+a<-suppressWarnings(do.call(e$gdelt_search,c(args,list(output_dir=d,workers=2L,continue_on_error=TRUE))))
 stopifnot(a$failed_groups==1)
 before<-e$gdelt_daily(d)
 sel<-function(day) before[before$day==day,,drop=FALSE]
@@ -46,7 +46,7 @@ led<-e$gdelt_coverage(d,detail=TRUE)
 empty<-led[led$name=="20250703000000.gkg.csv.zip",]
 stopifnot(nrow(empty)==1L,empty$rows==0,empty$matches==0)
 state$fail<-FALSE;state$downloads<-character()
-b<-do.call(e$gdelt_search,c(args,list(output_dir=d,workers=4L)))
+b<-do.call(e$gdelt_search,c(args,list(output_dir=d,workers=2L)))
 stopifnot(b$failed_groups==0,length(state$downloads)==87,all(startsWith(state$downloads,"20250702")))
 after<-e$gdelt_daily(d)
 z<-after[after$day=="20250702",];stopifnot(z$files==87,!z$complete,z$matches>0,is.na(z$full_day_matches))
